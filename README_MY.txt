@@ -1,65 +1,45 @@
-============================================================
-  MYM-PC ESP32-S3 Multimeter v1.0 (Phone Repair Edition)
-============================================================
+======================================================================
+  MYM-PC ESP32-S3 Multimeter v2.0 — JTX A9 Pro Phone Repair Edition
+======================================================================
 
-ဖုန်းပြင်ဆိုင်သုံး ESP32-S3 USB PC Multimeter ဖြစ်ပါတယ်။
-ESP32-S3 Board + Resistor (၃-၄) လုံးတည်းနဲ့ ဖုန်း Motherboard စစ်ဖို့
-Diode Mode (GR), Short Buzzer, DC Voltage (0-33V), Ohm နဲ့ Boot Current Graph တွေကို
-PC မျက်နှာပြင်မှာ ဂဏန်းကြီးကြီးနဲ့ တိုက်ရိုက်ကြည့်နိုင်ပါတယ်။
+JTXTOOLS A9 ပုံစံ ဖုန်းပြင်ဆိုင်သုံး ESP32-S3 USB PC Multimeter v2.0 ဖြစ်ပါတယ်။
 
-------------------------------------------------------------
-၁။ ESP32-S3 မှာ Firmware တင်နည်း (Arduino IDE)
-------------------------------------------------------------
-1. Arduino IDE မှာ firmware\esp32s3_multimeter.ino ကို ဖွင့်ပါ။
-   (Library အပို လုံးဝ Install လုပ်စရာမလိုပါ!)
-2. Tools -> Board -> esp32 -> "ESP32S3 Dev Module" ကို ရွေးပါ။
-3. Tools -> USB CDC On Boot -> "Enabled" ကို မဖြစ်မနေ ရွေးပါ!
-   (ဒါမဖွင့်ရင် USB-C ကနေ COM Port data မထွက်ပါ)
-4. ESP32-S3 ကို USB-C ကြိုးထိုးပြီး Upload လုပ်ပါ။
-   (Upload ပြီးရင် Arduino Serial Monitor ကို ပိတ်ထားပါ)
+v2.0 အသစ်ပါဝင်လာသော Feature များ:
+  1. Transparent Floating Overlay (🪟 Float Overlay)
+     - Borneo Schematics / ZXW / XinZhiZao ပေါ်မှာ အကြည်ရောင် ဖောက်ပြီး
+       Always-on-Top + Opacity Slider + Click-Through နဲ့ တိုက်ရိုက်တင်ကြည့်နိုင်!
+  2. 100 Hz (0.01s) High-Speed Diode Auto-Trigger + 8-Slot History Strip
+     - Pin တစ်ခုထောက်တာနဲ့ ခလုတ်မနှိပ်ဘဲ အလိုအလျောက် Capture မှတ်ပေးမယ်!
+  3. Dual Analog Pointer Needle Gauges + Dual Voltage/Current Oscilloscope
+  4. Power & Charging Analyzer (V / A / W / Timer / mAh / mWh)
+  5. ESP32-S3 Firmware v2.0 — Auto-Detects INA226 (16-bit 0.1mA), INA219, ADS1115!
 
-------------------------------------------------------------
+----------------------------------------------------------------------
+၁။ 1-Click Web Flasher ဖြင့် ESP32-S3 Flash လုပ်နည်း (အလွယ်ဆုံး)
+----------------------------------------------------------------------
+  Chrome / Edge မှာ ဖွင့်ပါ:
+  https://chit785786689-pixel.github.io/esp32-web-flasher/#multimeter
+  -> ESP32-S3 USB-C ကြိုးထိုး (2 ပေါက်ပါရင် "USB" ပေါက်မှာထိုး)
+  -> "Flash ESP32-S3 Multimeter" နှိပ် -> COM Port ရွေး!
+
+----------------------------------------------------------------------
 ၂။ ESP32-S3 Hardware ဆက်သွယ်ပုံ (အနည်းဆုံး Resistor ၄ လုံး)
-------------------------------------------------------------
-[A] DC Voltage Channel (0V - 33V) — Battery / USB 5V-20V / Backlight
-    RED Probe (V+) ---> [100kΩ] ---> GPIO4 ---> [10kΩ] ---> GND
-    (+ Optional: 3.3V Zener Diode ကို GPIO4 မှ GND သို့ တပ်နိုင်)
+----------------------------------------------------------------------
+  [1] DC Voltage (0-33V): RED Probe -> 100kΩ -> GPIO4 -> 10kΩ -> GND
+  [2] Diode / Short / Ω : 3.3V -> 1kΩ (သို့ 2.2kΩ) -> DIODE Probe -> 1kΩ -> GPIO5
+  [3] Black Probe (COM) : ESP32 GND -> BLACK Probe
+  [4] Optional Current  : GPIO6 -> 1Ω (2W) Shunt -> GND
+      (သို့ Pro Upgrade: INA226 / INA219 / ADS1115 -> GPIO8 SDA, GPIO9 SCL)
 
-[B] Diode / Short / Ohm Channel — ဖုန်းဘုတ် GR စစ်ရန် (အသုံးအများဆုံး!)
-    3.3V ---> [1kΩ] ---> DIODE Probe ---> [1kΩ] ---> GPIO5
+----------------------------------------------------------------------
+၃။ Keyboard Shortcuts
+----------------------------------------------------------------------
+  1-5   : Mode ပြောင်းရန် (Diode / Analog Gauge / Power mAh / Ohm / All)
+  O     : Borneo / ZXW Transparent Float Overlay ဖွင့်ရန်
+  Space : HOLD
+  R     : REL Zero
+  M     : PC Speaker Beep Mute/Unmute
+  C     : Board Check Pin မှတ်ရန် (သို့ ESP32 BOOT ခလုတ်)
 
-    * ဖုန်းဘုတ်စစ်တဲ့အခါ (Battery & Charger လုံးဝဖြုတ်ထားပါ):
-      - DIODE Probe (+) ကို ဖုန်းဘုတ် GND မှာ ထောက်ပါ
-      - BLACK Probe (GND) ကို စစ်ချင်တဲ့ Pin / IC ခြေထောက်မှာ ထောက်ပါ
-      - Short (<0.060V) ဆို PC Speaker ကနေ ချက်ချင်း "တီ" အသံမြည်ပါမယ်!
-
-[C] Optional Current / Boot Curve (မတပ်လည်း Volt/Diode/Ohm သုံးလို့ရ)
-    - Shunt နည်း: GPIO6 မှာ 1Ω (2W) Shunt Resistor ခံပြီး GND ချိတ်ပါ
-    - INA219 နည်း: INA219 Module ကို GPIO8 (SDA), GPIO9 (SCL) မှာတပ်ရုံနဲ့
-      အလိုအလျောက် Auto-Detect ဖြစ်ပြီး mA/W ပိုတိကျစွာ ဖတ်ပေးပါမယ်။
-
-[D] Common Black Probe
-    ESP32-S3 GND ---> BLACK Probe (COM)
-
-------------------------------------------------------------
-၃။ PC App အသုံးပြုနည်း
-------------------------------------------------------------
-1. MYM-PC-ESP32-Multimeter.exe ကို Double-click နှိပ်ဖွင့်ပါ။
-2. COM Port ရွေးပြီး "Connect" နှိပ်ပါ။
-   (ESP32 မတပ်သေးခင် "Demo" ခလုတ်နှိပ်ပြီး စမ်းကြည့်လို့ရပါတယ်)
-3. Shortcuts:
-   - 1 / 2 / 3 / 4 / 5 : Mode ပြောင်းရန်
-   - Space             : HOLD
-   - R                 : REL (Zero Offset)
-   - M                 : PC Beep Mute/Unmute
-   - C (သို့ ESP32 ပေါ်က BOOT ခလုတ်) : Board Check ဇယားထဲ Pin တန်ဖိုး ချက်ချင်းမှတ်ရန်
-
-------------------------------------------------------------
-⚠️ ဘေးကင်းရေး သတိပြုရန် (SAFETY)
-------------------------------------------------------------
-- DC Low Voltage (0V - 33V) အတွက်သာ သုံးပါ။
-- 220V AC မီးလိုင်းကို လုံးဝ မတိုင်းပါနဲ့!
-- Diode/Ohm တိုင်းချိန် ဖုန်းဘုတ် Battery နှင့် Charger ဖြုတ်ထားပါ။
-- PC USB ချိတ်ထားချိန် အဲဒီ PC USB နဲ့ အားသွင်းထားတဲ့ ဖုန်းကို
-  တိုက်ရိုက် Voltage မတိုင်းပါနဲ့ (GND ချင်းတိုက်နိုင်ပါတယ်)။
-============================================================
+⚠️ SAFETY: DC Low Voltage (0-33V) သီးသန့် — 220V AC မီးလိုင်း လုံးဝ မတိုင်းပါနဲ့!
+======================================================================

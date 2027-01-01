@@ -16,12 +16,13 @@ type SerialPortInfo struct {
 	Description string `json:"description"`
 }
 
-// RawFrame matches the JSON line streamed by firmware/esp32s3_multimeter.ino
+// RawFrame matches the JSON line streamed by firmware/esp32s3_multimeter.ino v2.0
 type RawFrame struct {
 	VMv   float64 `json:"v_mv"`
 	DMv   float64 `json:"d_mv"`
 	IMv   float64 `json:"i_mv"`
-	INA   int     `json:"ina"`
+	INA   int     `json:"ina"` // 0=none, 1=INA219, 2=INA226
+	ADS   int     `json:"ads"` // 0=internal ADC1, 1=ADS1115 16-bit
 	INAV  float64 `json:"ina_v"`
 	INAMa float64 `json:"ina_ma"`
 	Btn   int     `json:"btn"`
@@ -30,50 +31,74 @@ type RawFrame struct {
 	Pong  int     `json:"pong"`
 	FW    string  `json:"fw"`
 	Board string  `json:"board"`
+	Rate  int     `json:"rate"`
 }
 
-// Reading is the calibrated, phone-repair-enriched measurement pushed to the UI
+// AutoTriggerEntry stores one automatically captured diode reading (JTX A9 History Strip)
+type AutoTriggerEntry struct {
+	ValueV float64 `json:"v"`
+	Status string  `json:"status"` // SHORT, LOW, GOOD, HIGH
+	Ts     int64   `json:"ts"`
+}
+
+// Reading is the calibrated, JTX-A9 / phone-repair-enriched measurement pushed to the UI
 type Reading struct {
-	TimestampMs   int64   `json:"ts"`
-	Connected     bool    `json:"connected"`
-	Demo          bool    `json:"demo"`
-	Port          string  `json:"port"`
-	HasINA219     bool    `json:"has_ina219"`
-	RawVMv        float64 `json:"raw_v_mv"`
-	RawDMv        float64 `json:"raw_d_mv"`
-	RawIMv        float64 `json:"raw_i_mv"`
+	TimestampMs int64   `json:"ts"`
+	Connected   bool    `json:"connected"`
+	Demo        bool    `json:"demo"`
+	Port        string  `json:"port"`
+	INAType     int     `json:"ina_type"`   // 0=none, 1=INA219, 2=INA226
+	HasINA219   bool    `json:"has_ina219"` // backwards-compatible boolean (true if INA219 or INA226)
+	HasADS1115  bool    `json:"has_ads1115"`
+	RawVMv      float64 `json:"raw_v_mv"`
+	RawDMv      float64 `json:"raw_d_mv"`
+	RawIMv      float64 `json:"raw_i_mv"`
 
-	VoltageV      float64 `json:"voltage_v"`
-	VoltTag       string  `json:"volt_tag"`
-	VoltLevel     string  `json:"volt_level"` // ok, warn, danger, idle
-	BatteryPct    int     `json:"battery_pct"` // -1 if not in Li-Ion range
+	VoltageV   float64 `json:"voltage_v"`
+	VoltTag    string  `json:"volt_tag"`
+	VoltLevel  string  `json:"volt_level"` // ok, warn, danger, idle
+	BatteryPct int     `json:"battery_pct"`
 
-	DiodeV        float64 `json:"diode_v"`
-	DiodeMv       float64 `json:"diode_mv"`
-	DiodeOpen     bool    `json:"diode_open"`
-	DiodeStatus   string  `json:"diode_status"` // SHORT, LOW, GOOD, HIGH, OL
-	DiodeTag      string  `json:"diode_tag"`
+	DiodeV      float64 `json:"diode_v"`
+	DiodeMv     float64 `json:"diode_mv"`
+	DiodeOpen   bool    `json:"diode_open"`
+	DiodeStatus string  `json:"diode_status"` // SHORT, LOW, GOOD, HIGH, OL
+	DiodeTag    string  `json:"diode_tag"`
+	SourceMa    float64 `json:"source_ma"` // Diode test source current (~1-3mA)
 
-	ResistanceOhm float64 `json:"resistance_ohm"` // -1 when OL
+	ResistanceOhm float64 `json:"resistance_ohm"`
 	ResistanceOL  bool    `json:"resistance_ol"`
 	Continuity    bool    `json:"continuity"`
 
-	CurrentMa     float64 `json:"current_ma"`
-	PowerW        float64 `json:"power_w"`
-	CurrentTag    string  `json:"current_tag"`
+	CurrentMa  float64 `json:"current_ma"`
+	PowerW     float64 `json:"power_w"`
+	CurrentTag string  `json:"current_tag"`
 
-	CaptureBtn    bool    `json:"capture_btn"`
+	// JTX A9 Power/Charging Integrator
+	Mah           float64 `json:"mah"`
+	Mwh           float64 `json:"mwh"`
+	TimerSec      float64 `json:"timer_sec"`
+	EnergyRunning bool    `json:"energy_running"`
+
+	// JTX A9 Auto-Trigger Diode Scanner
+	AutoTriggered bool               `json:"auto_triggered"`
+	AutoHistory   []AutoTriggerEntry `json:"auto_history"`
+
+	CaptureBtn bool `json:"capture_btn"`
 }
 
 type ConnectionStatus struct {
-	Connected bool   `json:"connected"`
-	Demo      bool   `json:"demo"`
-	Port      string `json:"port"`
-	Baud      int    `json:"baud"`
-	Firmware  string `json:"firmware"`
-	Board     string `json:"board"`
-	HasINA219 bool   `json:"has_ina219"`
-	Error     string `json:"error"`
+	Connected  bool   `json:"connected"`
+	Demo       bool   `json:"demo"`
+	Port       string `json:"port"`
+	Baud       int    `json:"baud"`
+	Firmware   string `json:"firmware"`
+	Board      string `json:"board"`
+	INAType    int    `json:"ina_type"`
+	HasINA219  bool   `json:"has_ina219"`
+	HasADS1115 bool   `json:"has_ads1115"`
+	RateMs     int    `json:"rate_ms"`
+	Error      string `json:"error"`
 }
 
 func ComputeReading(raw RawFrame, cal Calibration, port string, demo bool) Reading {
@@ -82,7 +107,9 @@ func ComputeReading(raw RawFrame, cal Calibration, port string, demo bool) Readi
 		Connected:   true,
 		Demo:        demo,
 		Port:        port,
-		HasINA219:   raw.INA == 1,
+		INAType:     raw.INA,
+		HasINA219:   raw.INA > 0,
+		HasADS1115:  raw.ADS == 1,
 		RawVMv:      round2(raw.VMv),
 		RawDMv:      round2(raw.DMv),
 		RawIMv:      round2(raw.IMv),
@@ -96,17 +123,16 @@ func ComputeReading(raw RawFrame, cal Calibration, port string, demo bool) Readi
 		ratio = (cal.R1Ohm + cal.R2Ohm) / cal.R2Ohm
 	}
 	vVal := (raw.VMv/1000.0)*ratio + cal.VoltOffsetV
-	if raw.INA == 1 && raw.INAV > 0.1 && vVal < 0.08 {
-		// If voltage divider isn't connected but INA219 bus voltage is active, show INA219 bus V
+	if raw.INA > 0 && raw.INAV > 0.08 && vVal < 0.08 {
 		vVal = raw.INAV
 	}
-	if vVal < 0.02 {
+	if vVal < 0.01 {
 		vVal = 0
 	}
-	r.VoltageV = round3(vVal)
+	r.VoltageV = round4(vVal)
 	r.VoltTag, r.VoltLevel, r.BatteryPct = classifyPhoneVoltage(r.VoltageV)
 
-	// 2. Diode Mode calculation (GPIO5 with R_ref pull-up to 3.3V)
+	// 2. Diode Mode calculation (GPIO5 or ADS1115 A1 with R_ref pull-up to 3.3V)
 	dMv := raw.DMv + cal.DiodeOffsetMv
 	if dMv < 0 {
 		dMv = 0
@@ -114,11 +140,20 @@ func ComputeReading(raw RawFrame, cal Calibration, port string, demo bool) Readi
 	r.DiodeMv = round1(dMv)
 	r.DiodeV = round3(dMv / 1000.0)
 
+	vSup := cal.V3v3
+	if vSup <= 0.5 {
+		vSup = 3.30
+	}
+	if cal.RRefOhm > 0 {
+		// Nominal short-circuit source current in mA (e.g. 3.3V / 2200 ohm = 1.5mA)
+		r.SourceMa = round2((vSup / cal.RRefOhm) * 1000.0)
+	}
+
 	switch {
 	case dMv >= cal.DiodeOpenMv:
 		r.DiodeOpen = true
 		r.DiodeStatus = "OL"
-		r.DiodeTag = "Open Line (အဆက်ပြတ် / မထောက်ထား)"
+		r.DiodeTag = "OPEN (အဆက်ပြတ် / မထောက်ထား)"
 	case dMv <= cal.DiodeShortMv:
 		r.DiodeStatus = "SHORT"
 		r.DiodeTag = "SHORT CIRCUIT! (ရှော့ဖြစ်နေသည်)"
@@ -135,10 +170,6 @@ func ComputeReading(raw RawFrame, cal Calibration, port string, demo bool) Readi
 
 	// 3. Resistance & Continuity calculation
 	vOut := dMv / 1000.0
-	vSup := cal.V3v3
-	if vSup <= 0.5 {
-		vSup = 3.30
-	}
 	if r.DiodeOpen || vOut >= vSup-0.06 {
 		r.ResistanceOL = true
 		r.ResistanceOhm = -1
@@ -152,19 +183,23 @@ func ComputeReading(raw RawFrame, cal Calibration, port string, demo bool) Readi
 		r.Continuity = ohm <= cal.ContOhm || dMv <= cal.DiodeShortMv
 	}
 
-	// 4. Current & Power (INA219 auto-detected OR low-side shunt resistor)
+	// 4. Current & Power (INA226 / INA219 auto-detected OR low-side shunt resistor)
 	var curMa float64
-	if raw.INA == 1 {
+	if raw.INA > 0 {
 		curMa = raw.INAMa + cal.CurrOffsetMa
-		if math.Abs(curMa) < 0.5 {
+		deadband := 0.5
+		if raw.INA == 2 {
+			deadband = 0.1 // INA226 16-bit detects 0.1mA leakage
+		}
+		if math.Abs(curMa) < deadband {
 			curMa = 0
 		}
-		r.CurrentMa = round1(curMa)
+		r.CurrentMa = round2(curMa)
 		vForPower := raw.INAV
 		if vForPower <= 0.05 {
 			vForPower = r.VoltageV
 		}
-		r.PowerW = round3((vForPower * math.Abs(curMa)) / 1000.0)
+		r.PowerW = round4((vForPower * math.Abs(curMa)) / 1000.0)
 	} else {
 		shunt := cal.RShuntOhm
 		if shunt <= 0 {
@@ -177,9 +212,9 @@ func ComputeReading(raw RawFrame, cal Calibration, port string, demo bool) Readi
 		r.CurrentMa = round1(curMa)
 		vForPower := r.VoltageV
 		if vForPower <= 0.1 {
-			vForPower = 4.0 // Reference nominal phone VBAT if V-probe isn't hooked simultaneously
+			vForPower = 4.0
 		}
-		r.PowerW = round3((vForPower * curMa) / 1000.0)
+		r.PowerW = round4((vForPower * curMa) / 1000.0)
 	}
 	r.CurrentTag = classifyPhoneCurrent(r.CurrentMa)
 
@@ -249,16 +284,145 @@ func classifyPhoneCurrent(ma float64) string {
 func round1(v float64) float64 { return math.Round(v*10) / 10 }
 func round2(v float64) float64 { return math.Round(v*100) / 100 }
 func round3(v float64) float64 { return math.Round(v*1000) / 1000 }
+func round4(v float64) float64 { return math.Round(v*10000) / 10000 }
+
+// AutoTriggerTracker implements JTX A9 high-speed pin auto-trigger capture.
+type AutoTriggerTracker struct {
+	Enabled      bool
+	armed        bool
+	candidateV   float64
+	stableCount  int
+	lastLatchedV float64
+	history      []AutoTriggerEntry
+}
+
+func NewAutoTriggerTracker() *AutoTriggerTracker {
+	return &AutoTriggerTracker{
+		Enabled: true,
+		armed:   true,
+	}
+}
+
+func (a *AutoTriggerTracker) Update(r *Reading) {
+	if !a.Enabled {
+		r.AutoHistory = a.snapshot()
+		return
+	}
+	if r.DiodeOpen {
+		a.armed = true
+		a.stableCount = 0
+		a.candidateV = 0
+		r.AutoHistory = a.snapshot()
+		return
+	}
+
+	// Allow rapid pin-to-pin sliding if value jumps cleanly by >85mV after already latching
+	if !a.armed && math.Abs(r.DiodeV-a.lastLatchedV) > 0.085 {
+		a.armed = true
+		a.stableCount = 0
+	}
+
+	if a.armed {
+		if a.stableCount == 0 {
+			a.candidateV = r.DiodeV
+			a.stableCount = 1
+		} else if math.Abs(r.DiodeV-a.candidateV) <= 0.018 {
+			a.candidateV = (a.candidateV*float64(a.stableCount) + r.DiodeV) / float64(a.stableCount+1)
+			a.stableCount++
+			if a.stableCount >= 3 {
+				entry := AutoTriggerEntry{
+					ValueV: round3(a.candidateV),
+					Status: r.DiodeStatus,
+					Ts:     r.TimestampMs,
+				}
+				a.history = append([]AutoTriggerEntry{entry}, a.history...)
+				if len(a.history) > 8 {
+					a.history = a.history[:8]
+				}
+				a.lastLatchedV = a.candidateV
+				a.armed = false
+				a.stableCount = 0
+				r.AutoTriggered = true
+			}
+		} else {
+			a.candidateV = r.DiodeV
+			a.stableCount = 1
+		}
+	}
+	r.AutoHistory = a.snapshot()
+}
+
+func (a *AutoTriggerTracker) Clear() {
+	a.history = nil
+	a.armed = true
+	a.stableCount = 0
+}
+
+func (a *AutoTriggerTracker) snapshot() []AutoTriggerEntry {
+	if len(a.history) == 0 {
+		return []AutoTriggerEntry{}
+	}
+	out := make([]AutoTriggerEntry, len(a.history))
+	copy(out, a.history)
+	return out
+}
+
+// EnergyTracker accumulates mAh, mWh, and elapsed seconds (JTX A9 Charging Analyzer).
+type EnergyTracker struct {
+	Running   bool
+	Mah       float64
+	Mwh       float64
+	TimerSec  float64
+	lastTick  time.Time
+}
+
+func NewEnergyTracker() *EnergyTracker {
+	return &EnergyTracker{Running: true}
+}
+
+func (e *EnergyTracker) Update(r *Reading, now time.Time) {
+	if !e.Running {
+		e.lastTick = time.Time{}
+		r.Mah = round2(e.Mah)
+		r.Mwh = round2(e.Mwh)
+		r.TimerSec = round1(e.TimerSec)
+		r.EnergyRunning = false
+		return
+	}
+	if !e.lastTick.IsZero() {
+		dt := now.Sub(e.lastTick).Seconds()
+		if dt > 0 && dt < 2.0 {
+			e.TimerSec += dt
+			dtHours := dt / 3600.0
+			e.Mah += math.Abs(r.CurrentMa) * dtHours
+			e.Mwh += (r.PowerW * 1000.0) * dtHours
+		}
+	}
+	e.lastTick = now
+	r.Mah = round2(e.Mah)
+	r.Mwh = round2(e.Mwh)
+	r.TimerSec = round1(e.TimerSec)
+	r.EnergyRunning = true
+}
+
+func (e *EnergyTracker) Reset() {
+	e.Mah = 0
+	e.Mwh = 0
+	e.TimerSec = 0
+	e.lastTick = time.Time{}
+}
 
 // MeterManager manages the active ESP32-S3 serial connection or demo simulator and SSE subscribers.
 type MeterManager struct {
 	store *Store
 
-	mu       sync.Mutex
-	port     io.ReadWriteCloser
-	status   ConnectionStatus
-	stopCh   chan struct{}
-	lastRead *Reading
+	mu          sync.Mutex
+	port        io.ReadWriteCloser
+	status      ConnectionStatus
+	stopCh      chan struct{}
+	lastRead    *Reading
+	autoTrigger *AutoTriggerTracker
+	energy      *EnergyTracker
 
 	subMu sync.Mutex
 	subs  map[chan Reading]struct{}
@@ -268,14 +432,17 @@ func NewMeterManager(store *Store) *MeterManager {
 	return &MeterManager{
 		store: store,
 		status: ConnectionStatus{
-			Baud: 115200,
+			Baud:   115200,
+			RateMs: 20,
 		},
-		subs: make(map[chan Reading]struct{}),
+		autoTrigger: NewAutoTriggerTracker(),
+		energy:      NewEnergyTracker(),
+		subs:        make(map[chan Reading]struct{}),
 	}
 }
 
 func (m *MeterManager) Subscribe() chan Reading {
-	ch := make(chan Reading, 16)
+	ch := make(chan Reading, 24)
 	m.subMu.Lock()
 	m.subs[ch] = struct{}{}
 	m.subMu.Unlock()
@@ -290,6 +457,8 @@ func (m *MeterManager) Unsubscribe(ch chan Reading) {
 
 func (m *MeterManager) broadcast(r Reading) {
 	m.mu.Lock()
+	m.autoTrigger.Update(&r)
+	m.energy.Update(&r, time.Now())
 	cp := r
 	m.lastRead = &cp
 	m.mu.Unlock()
@@ -299,10 +468,48 @@ func (m *MeterManager) broadcast(r Reading) {
 		select {
 		case ch <- r:
 		default:
-			// Drop stale frame if slow client
 		}
 	}
 	m.subMu.Unlock()
+}
+
+func (m *MeterManager) SetAutoTrigger(enabled bool) {
+	m.mu.Lock()
+	m.autoTrigger.Enabled = enabled
+	m.mu.Unlock()
+}
+
+func (m *MeterManager) ClearAutoHistory() {
+	m.mu.Lock()
+	m.autoTrigger.Clear()
+	m.mu.Unlock()
+}
+
+func (m *MeterManager) ResetEnergy() {
+	m.mu.Lock()
+	m.energy.Reset()
+	m.mu.Unlock()
+}
+
+func (m *MeterManager) ToggleEnergy() bool {
+	m.mu.Lock()
+	m.energy.Running = !m.energy.Running
+	running := m.energy.Running
+	m.mu.Unlock()
+	return running
+}
+
+func (m *MeterManager) SetRateMs(ms int) {
+	if ms < 10 {
+		ms = 10
+	}
+	if ms > 500 {
+		ms = 500
+	}
+	m.mu.Lock()
+	m.status.RateMs = ms
+	m.mu.Unlock()
+	_ = m.SendCommand(fmt.Sprintf("RATE:%d", ms))
 }
 
 func (m *MeterManager) Status() ConnectionStatus {
@@ -331,7 +538,11 @@ func (m *MeterManager) Disconnect() {
 		_ = m.port.Close()
 		m.port = nil
 	}
-	m.status = ConnectionStatus{Baud: 115200}
+	rate := m.status.RateMs
+	if rate <= 0 {
+		rate = 20
+	}
+	m.status = ConnectionStatus{Baud: 115200, RateMs: rate}
 	m.mu.Unlock()
 }
 
@@ -351,6 +562,10 @@ func (m *MeterManager) Connect(portName string, baud int) error {
 
 	stopCh := make(chan struct{})
 	m.mu.Lock()
+	rate := m.status.RateMs
+	if rate <= 0 {
+		rate = 20
+	}
 	m.port = p
 	m.stopCh = stopCh
 	m.status = ConnectionStatus{
@@ -358,16 +573,17 @@ func (m *MeterManager) Connect(portName string, baud int) error {
 		Demo:      false,
 		Port:      portName,
 		Baud:      baud,
+		RateMs:    rate,
 	}
 	m.mu.Unlock()
 
 	m.store.SaveLastPort(portName)
 
-	// Send initial PING and sync buzzer config
 	go func() {
 		time.Sleep(150 * time.Millisecond)
 		cal := m.store.GetCalibration()
 		_ = m.SendCommand("PING")
+		_ = m.SendCommand(fmt.Sprintf("RATE:%d", rate))
 		if cal.HwBuzzer {
 			_ = m.SendCommand("BUZZ:1")
 		} else {
@@ -392,7 +608,7 @@ func (m *MeterManager) SendCommand(cmd string) error {
 }
 
 func (m *MeterManager) readSerialLoop(p io.ReadWriteCloser, portName string, stopCh chan struct{}) {
-	reader := bufio.NewReaderSize(p, 2048)
+	reader := bufio.NewReaderSize(p, 4096)
 	var lineBuf strings.Builder
 	buf := make([]byte, 256)
 
@@ -420,7 +636,7 @@ func (m *MeterManager) readSerialLoop(p io.ReadWriteCloser, portName string, sto
 		}
 		if err != nil {
 			if err == io.EOF {
-				time.Sleep(15 * time.Millisecond)
+				time.Sleep(10 * time.Millisecond)
 				continue
 			}
 			select {
@@ -454,7 +670,12 @@ func (m *MeterManager) processJSONLine(line string, portName string) {
 		if raw.Board != "" {
 			m.status.Board = raw.Board
 		}
-		m.status.HasINA219 = raw.INA == 1
+		m.status.INAType = raw.INA
+		m.status.HasINA219 = raw.INA > 0
+		m.status.HasADS1115 = raw.ADS == 1
+		if raw.Rate > 0 {
+			m.status.RateMs = raw.Rate
+		}
 		m.mu.Unlock()
 		if raw.Ms == 0 && raw.VMv == 0 && raw.DMv == 0 {
 			return
@@ -462,7 +683,9 @@ func (m *MeterManager) processJSONLine(line string, portName string) {
 	}
 
 	m.mu.Lock()
-	m.status.HasINA219 = raw.INA == 1
+	m.status.INAType = raw.INA
+	m.status.HasINA219 = raw.INA > 0
+	m.status.HasADS1115 = raw.ADS == 1
 	m.mu.Unlock()
 
 	cal := m.store.GetCalibration()
@@ -481,13 +704,14 @@ func (m *MeterManager) StartDemo() {
 		Demo:      true,
 		Port:      "DEMO-ESP32-S3",
 		Baud:      115200,
-		Firmware:  "1.0.0-sim",
-		Board:     "ESP32-S3 (Simulator)",
+		Firmware:  "2.0.0-sim",
+		Board:     "ESP32-S3 (JTX A9 Simulator)",
+		RateMs:    25,
 	}
 	m.mu.Unlock()
 
 	go func() {
-		ticker := time.NewTicker(60 * time.Millisecond)
+		ticker := time.NewTicker(35 * time.Millisecond)
 		defer ticker.Stop()
 		step := 0
 		for {
@@ -496,33 +720,45 @@ func (m *MeterManager) StartDemo() {
 				return
 			case <-ticker.C:
 				step++
-				t := float64(step) * 0.06
-				// Cycle through realistic phone repair scenarios every 4 seconds
-				phase := (step / 65) % 5
+				t := float64(step) * 0.035
+				// Realistic phone repair cycle including brief OL gaps so Auto-Trigger fires cleanly!
+				cycle := step % 360
 				var raw RawFrame
-				raw.Ms = uint64(step * 60)
+				raw.Ms = uint64(step * 35)
 
-				switch phase {
-				case 0: // Good Li-Ion Battery (4.12V) + Normal VBAT Diode (0.435V) + Boot Current 320mA
-					raw.VMv = (4.12 / 11.0 * 1000.0) + math.Sin(t*3)*1.2
-					raw.DMv = 435.0 + math.Sin(t*2)*2.0
-					raw.IMv = 320.0 + math.Sin(t*5)*35.0
-				case 1: // USB 5V VBUS (5.06V) + Good I2C Diode (0.518V) + Charging 980mA
-					raw.VMv = (5.06 / 11.0 * 1000.0) + math.Sin(t*4)*1.0
-					raw.DMv = 518.0 + math.Sin(t*2)*1.5
-					raw.IMv = 980.0 + math.Sin(t*4)*45.0
-				case 2: // SHORT CIRCUIT on VPH_PWR (0.008V) + High Current Spike
-					raw.VMv = (3.85 / 11.0 * 1000.0) + math.Sin(t*2)*1.5
-					raw.DMv = 8.0 + math.Abs(math.Sin(t*6))*3.0
-					raw.IMv = 1920.0 + math.Sin(t*8)*60.0
-				case 3: // Leaky Capacitor (0.145V LOW) + Fast Charge 9V
-					raw.VMv = (9.02 / 11.0 * 1000.0) + math.Sin(t*3)*1.5
-					raw.DMv = 145.0 + math.Sin(t*3)*4.0
-					raw.IMv = 140.0 + math.Sin(t*4)*15.0
-				case 4: // Open Line (OL) + Backlight 18.4V
-					raw.VMv = (18.4 / 11.0 * 1000.0) + math.Sin(t*2)*2.0
-					raw.DMv = 3120.0
-					raw.IMv = 18.0 + math.Sin(t*2)*3.0
+				switch {
+				case cycle < 65: // Good VBAT Diode (0.458V) + Battery 4.12V + Boot Current 340mA
+					raw.VMv = (4.12/11.0*1000.0) + math.Sin(t*3)*1.1
+					raw.DMv = 458.0 + math.Sin(t*2)*1.5
+					raw.IMv = 340.0 + math.Sin(t*6)*40.0
+				case cycle < 85: // Probe lifted (OL)
+					raw.VMv = (4.12/11.0*1000.0) + math.Sin(t*2)*0.8
+					raw.DMv = 3150.0
+					raw.IMv = 120.0 + math.Sin(t*4)*10.0
+				case cycle < 150: // Good I2C Line (0.580V) + USB 5.05V + Charging 960mA
+					raw.VMv = (5.05/11.0*1000.0) + math.Sin(t*4)*0.9
+					raw.DMv = 580.0 + math.Sin(t*2)*1.2
+					raw.IMv = 960.0 + math.Sin(t*5)*45.0
+				case cycle < 170: // Probe lifted (OL)
+					raw.VMv = (5.05/11.0*1000.0)
+					raw.DMv = 3150.0
+					raw.IMv = 420.0
+				case cycle < 230: // SHORT CIRCUIT (0.008V) + High Boot Short 1.95A
+					raw.VMv = (3.85/11.0*1000.0) + math.Sin(t*2)*1.2
+					raw.DMv = 8.0 + math.Abs(math.Sin(t*6))*2.5
+					raw.IMv = 1950.0 + math.Sin(t*8)*55.0
+				case cycle < 250: // Probe lifted (OL)
+					raw.VMv = (9.02/11.0*1000.0)
+					raw.DMv = 3150.0
+					raw.IMv = 85.0
+				case cycle < 315: // Leaky Cap (0.145V LOW) + QC 9V Fast Charge
+					raw.VMv = (9.02/11.0*1000.0) + math.Sin(t*3)*1.4
+					raw.DMv = 145.0 + math.Sin(t*3)*2.5
+					raw.IMv = 1450.0 + math.Sin(t*4)*35.0
+				default: // Open Line (OL) + Backlight 18.4V
+					raw.VMv = (18.4/11.0*1000.0) + math.Sin(t*2)*1.8
+					raw.DMv = 3160.0
+					raw.IMv = 22.0 + math.Sin(t*2)*2.0
 				}
 
 				cal := m.store.GetCalibration()

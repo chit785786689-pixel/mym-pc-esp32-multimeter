@@ -17,7 +17,7 @@ import (
 	"time"
 )
 
-const appVersion = "1.0.0"
+const appVersion = "2.0.0"
 
 //go:embed all:ui
 var uiFS embed.FS
@@ -28,6 +28,7 @@ var firmwareSource string
 type appServer struct {
 	store     *Store
 	meter     *MeterManager
+	baseURL   string
 	cancel    context.CancelFunc
 	noAutoEnd bool
 
@@ -41,7 +42,7 @@ func (a *appServer) registerRoutes(mux *http.ServeMux) {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"ok":      true,
-			"app":     "MYM-PC ESP32-S3 Multimeter",
+			"app":     "MYM-PC ESP32-S3 Multimeter (JTX A9 Edition)",
 			"version": appVersion,
 		})
 	})
@@ -52,6 +53,7 @@ func (a *appServer) registerRoutes(mux *http.ServeMux) {
 	})
 
 	mux.HandleFunc("/api/bye", func(w http.ResponseWriter, r *http.Request) {
+		// Only schedule shutdown when main window closes (overlay does not trigger bye)
 		if !a.noAutoEnd {
 			a.scheduleShutdown(2500 * time.Millisecond)
 		}
@@ -107,6 +109,94 @@ func (a *appServer) registerRoutes(mux *http.ServeMux) {
 		w.Header().Set("Content-Type", "application/json")
 		a.meter.StartDemo()
 		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "status": a.meter.Status()})
+	})
+
+	// High-speed scan rate control (10ms = 100Hz JTX A9 speed, 20ms = 50Hz, 50ms = 20Hz)
+	mux.HandleFunc("/api/rate", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.Method != http.MethodPost {
+			http.Error(w, `{"error":"method not allowed"}`, http.StatusMethodNotAllowed)
+			return
+		}
+		var req struct {
+			Ms int `json:"ms"`
+		}
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<12)).Decode(&req); err != nil {
+			http.Error(w, `{"error":"invalid json"}`, http.StatusBadRequest)
+			return
+		}
+		a.meter.SetRateMs(req.Ms)
+		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "rate_ms": a.meter.Status().RateMs})
+	})
+
+	// Auto-Trigger Diode Scanner Controls
+	mux.HandleFunc("/api/autotrigger", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.Method != http.MethodPost {
+			http.Error(w, `{"error":"method not allowed"}`, http.StatusMethodNotAllowed)
+			return
+		}
+		var req struct {
+			Enabled *bool `json:"enabled"`
+			Clear   bool  `json:"clear"`
+		}
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<12)).Decode(&req); err != nil {
+			http.Error(w, `{"error":"invalid json"}`, http.StatusBadRequest)
+			return
+		}
+		if req.Enabled != nil {
+			a.meter.SetAutoTrigger(*req.Enabled)
+		}
+		if req.Clear {
+			a.meter.ClearAutoHistory()
+		}
+		_ = json.NewEncoder(w).Encode(map[string]bool{"ok": true})
+	})
+
+	// Power / mAh / mWh / Timer controls
+	mux.HandleFunc("/api/energy/reset", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		a.meter.ResetEnergy()
+		_ = json.NewEncoder(w).Encode(map[string]bool{"ok": true})
+	})
+
+	mux.HandleFunc("/api/energy/toggle", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		running := a.meter.ToggleEnergy()
+		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "running": running})
+	})
+
+	// Transparent Always-On-Top Floating HUD Overlay Controls (Borneo / ZXW Overlay)
+	mux.HandleFunc("/api/overlay/status", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(getOverlayStatus())
+	})
+
+	mux.HandleFunc("/api/overlay/open", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		opts := OverlayOptions{Opacity: 0.82, Topmost: true, ClickThrough: false}
+		if r.Body != nil {
+			_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<12)).Decode(&opts)
+		}
+		ok := openOverlayWindow(a.baseURL, opts)
+		_ = json.NewEncoder(w).Encode(map[string]any{"ok": ok, "overlay": getOverlayStatus()})
+	})
+
+	mux.HandleFunc("/api/overlay/style", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		var opts OverlayOptions
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<12)).Decode(&opts); err != nil {
+			http.Error(w, `{"error":"invalid json"}`, http.StatusBadRequest)
+			return
+		}
+		ok := updateOverlayStyle(opts)
+		_ = json.NewEncoder(w).Encode(map[string]any{"ok": ok, "overlay": getOverlayStatus()})
+	})
+
+	mux.HandleFunc("/api/overlay/close", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		ok := closeOverlayWindow()
+		_ = json.NewEncoder(w).Encode(map[string]any{"ok": ok})
 	})
 
 	mux.HandleFunc("/api/config", func(w http.ResponseWriter, r *http.Request) {
@@ -175,7 +265,6 @@ func (a *appServer) registerRoutes(mux *http.ServeMux) {
 		ch := a.meter.Subscribe()
 		defer a.meter.Unsubscribe(ch)
 
-		// Send immediate status ping
 		if last := a.meter.LastReading(); last != nil {
 			if b, err := json.Marshal(last); err == nil {
 				_, _ = fmt.Fprintf(w, "data: %s\n\n", b)
@@ -221,6 +310,7 @@ func (a *appServer) scheduleShutdown(delay time.Duration) {
 		a.byeTimer.Stop()
 	}
 	a.byeTimer = time.AfterFunc(delay, func() {
+		closeOverlayWindow()
 		a.meter.Disconnect()
 		a.cancel()
 	})
@@ -255,6 +345,7 @@ func main() {
 	srv := &appServer{
 		store:     store,
 		meter:     meter,
+		baseURL:   actualURL,
 		cancel:    cancel,
 		noAutoEnd: *noAutoEnd,
 	}
@@ -275,6 +366,7 @@ func main() {
 
 	go func() {
 		<-ctx.Done()
+		closeOverlayWindow()
 		meter.Disconnect()
 		shutCtx, shutCancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer shutCancel()

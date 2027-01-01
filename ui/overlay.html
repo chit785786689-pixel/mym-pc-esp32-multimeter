@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang="my">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MYM-A9-HUD</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; }
+    html, body {
+      width: 100%; height: 100%;
+      background: #070b14;
+      color: #f8fafc;
+      font-family: "Segoe UI", "Noto Sans Myanmar", sans-serif;
+      overflow: hidden;
+    }
+    .hud {
+      width: 100%; height: 100%;
+      display: flex; flex-direction: column; justify-content: space-between;
+      padding: 8px 12px 9px;
+      border: 2px solid #22d3ee;
+      background: radial-gradient(circle at top right, rgba(34,211,238,0.12), #070b14 70%);
+      transition: border-color 0.15s;
+    }
+    .hud.st-short { border-color: #ef4444; background: radial-gradient(circle at top right, rgba(239,68,68,0.28), #14070a 72%); }
+    .hud.st-good  { border-color: #10b981; }
+    .hud.st-warn  { border-color: #f59e0b; }
+    .hud.st-ol    { border-color: #475569; }
+
+    .hud-top {
+      display: flex; justify-content: space-between; align-items: center; gap: 6px;
+      font-size: 11px; color: #94a3b8;
+    }
+    .hud-modes { display: flex; gap: 4px; }
+    .hm-btn {
+      background: #111a2e; color: #94a3b8; border: 1px solid #233252;
+      border-radius: 5px; padding: 2px 7px; font-size: 10.5px; font-weight: 700; cursor: pointer;
+    }
+    .hm-btn.active { background: #1d4ed8; color: #fff; border-color: #60a5fa; }
+
+    .hud-tools { display: flex; align-items: center; gap: 5px; }
+    .hud-slider { width: 64px; accent-color: #38bdf8; cursor: pointer; }
+    .hud-val-row {
+      display: flex; align-items: baseline; justify-content: center; gap: 8px;
+      line-height: 1;
+      margin: 2px 0;
+    }
+    .hud-val {
+      font-family: "Cascadia Code", "JetBrains Mono", Consolas, monospace;
+      font-size: 3.35rem;
+      font-weight: 900;
+      letter-spacing: -1px;
+      text-shadow: 0 0 18px rgba(56,189,248,0.35);
+      color: #fbbf24;
+    }
+    .st-short .hud-val { color: #f87171; text-shadow: 0 0 20px rgba(239,68,68,0.65); }
+    .st-good  .hud-val { color: #34d399; text-shadow: 0 0 18px rgba(16,185,129,0.45); }
+    .st-ol    .hud-val { color: #f59e0b; }
+    .hud-unit {
+      font-family: "Cascadia Code", Consolas, monospace;
+      font-size: 1.35rem; font-weight: 700; color: #94a3b8;
+    }
+
+    .hud-foot {
+      display: flex; justify-content: space-between; align-items: center; gap: 6px;
+      font-size: 11px;
+    }
+    .hud-tag { font-weight: 700; color: #cbd5e1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .hud-hist {
+      display: flex; gap: 4px; font-family: Consolas, monospace; font-size: 10.5px;
+    }
+    .h-chip {
+      background: #111a2e; border: 1px solid #233252; border-radius: 4px;
+      padding: 1px 5px; color: #6ee7b7; font-weight: 700;
+    }
+    .h-chip.SHORT { color: #fca5a5; border-color: #ef4444; }
+    .h-chip.LOW   { color: #fde68a; border-color: #f59e0b; }
+  </style>
+</head>
+<body>
+  <div id="hud" class="hud st-ol">
+    <div class="hud-top">
+      <div class="hud-modes">
+        <button class="hm-btn active" data-m="diode">Diode</button>
+        <button class="hm-btn" data-m="voltage">Volt</button>
+        <button class="hm-btn" data-m="current">Amp</button>
+      </div>
+      <div class="hud-tools">
+        <span title="အကြည်ရောင် Opacity">👁</span>
+        <input id="opSlider" class="hud-slider" type="range" min="35" max="100" value="82" />
+      </div>
+    </div>
+
+    <div class="hud-val-row">
+      <div id="hudVal" class="hud-val">OPEN</div>
+      <div id="hudUnit" class="hud-unit">V</div>
+    </div>
+
+    <div class="hud-foot">
+      <div id="hudTag" class="hud-tag">Borneo / ZXW Floating HUD</div>
+      <div id="hudHist" class="hud-hist"></div>
+    </div>
+  </div>
+
+  <script>
+    let mode = "diode";
+    const hud = document.getElementById("hud");
+    const valEl = document.getElementById("hudVal");
+    const unitEl = document.getElementById("hudUnit");
+    const tagEl = document.getElementById("hudTag");
+    const histEl = document.getElementById("hudHist");
+
+    document.querySelectorAll(".hm-btn").forEach((b) => {
+      b.addEventListener("click", () => {
+        mode = b.dataset.m;
+        document.querySelectorAll(".hm-btn").forEach((x) => x.classList.toggle("active", x === b));
+      });
+    });
+
+    document.getElementById("opSlider").addEventListener("input", (e) => {
+      const opacity = Number(e.target.value) / 100;
+      fetch("/api/overlay/style", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ opacity, topmost: true, click_through: false }),
+      }).catch(() => {});
+    });
+
+    const es = new EventSource("/api/stream");
+    es.onmessage = (ev) => {
+      try {
+        const r = JSON.parse(ev.data);
+        hud.classList.remove("st-short", "st-good", "st-warn", "st-ol");
+
+        if (mode === "diode") {
+          if (r.diode_open) {
+            valEl.textContent = "OPEN";
+            unitEl.textContent = "";
+            hud.classList.add("st-ol");
+          } else {
+            valEl.textContent = r.diode_v.toFixed(3);
+            unitEl.textContent = "V";
+            if (r.diode_status === "SHORT") hud.classList.add("st-short");
+            else if (r.diode_status === "GOOD") hud.classList.add("st-good");
+            else hud.classList.add("st-warn");
+          }
+          tagEl.textContent = r.diode_status === "OL" ? "OPEN LINE" : r.diode_status;
+          const hist = (r.auto_history || []).slice(0, 3);
+          histEl.innerHTML = hist
+            .map((h) => `<span class="h-chip ${h.status}">${h.v.toFixed(3)}</span>`)
+            .join("");
+        } else if (mode === "voltage") {
+          valEl.textContent = r.voltage_v.toFixed(2);
+          unitEl.textContent = "V";
+          hud.classList.add(r.volt_level === "danger" ? "st-short" : r.volt_level === "warn" ? "st-warn" : "st-good");
+          tagEl.textContent = r.volt_tag;
+          histEl.innerHTML = "";
+        } else {
+          if (Math.abs(r.current_ma) >= 1000) {
+            valEl.textContent = (r.current_ma / 1000).toFixed(3);
+            unitEl.textContent = "A";
+          } else {
+            valEl.textContent = r.current_ma.toFixed(1);
+            unitEl.textContent = "mA";
+          }
+          hud.classList.add(r.current_ma >= 1800 ? "st-short" : "st-good");
+          tagEl.textContent = `${r.power_w.toFixed(2)}W · ${r.mah.toFixed(1)}mAh`;
+          histEl.innerHTML = "";
+        }
+      } catch {}
+    };
+  </script>
+</body>
+</html>

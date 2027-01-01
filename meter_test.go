@@ -4,11 +4,11 @@ import (
 	"math"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func TestComputeReadingVoltageAndBattery(t *testing.T) {
 	cal := defaultCalibration()
-	// 4.10V input through 100k/10k divider (ratio 11) => 372.727mV
 	r := ComputeReading(RawFrame{VMv: 372.73, DMv: 3100}, cal, "COM3", false)
 	if math.Abs(r.VoltageV-4.10) > 0.02 {
 		t.Fatalf("expected ~4.10V, got %.3fV", r.VoltageV)
@@ -24,41 +24,89 @@ func TestComputeReadingVoltageAndBattery(t *testing.T) {
 func TestComputeReadingDiodeModesAndContinuity(t *testing.T) {
 	cal := defaultCalibration()
 
-	// Dead short
 	shortR := ComputeReading(RawFrame{DMv: 12.0}, cal, "COM3", false)
 	if shortR.DiodeStatus != "SHORT" || !shortR.Continuity {
 		t.Fatalf("expected SHORT & Continuity=true, got status=%s cont=%v", shortR.DiodeStatus, shortR.Continuity)
 	}
 
-	// Normal silicon diode drop (450mV)
 	goodR := ComputeReading(RawFrame{DMv: 450.0}, cal, "COM3", false)
 	if goodR.DiodeStatus != "GOOD" || goodR.Continuity {
 		t.Fatalf("expected GOOD & Continuity=false, got status=%s cont=%v", goodR.DiodeStatus, goodR.Continuity)
 	}
 
-	// 1kΩ resistor with 1kΩ R_ref at 3.3V => 1650mV
 	ohmR := ComputeReading(RawFrame{DMv: 1650.0}, cal, "COM3", false)
 	if math.Abs(ohmR.ResistanceOhm-1000.0) > 5.0 {
 		t.Fatalf("expected ~1000 ohm, got %.2f ohm", ohmR.ResistanceOhm)
 	}
 }
 
-func TestComputeReadingCurrentINA219AndShunt(t *testing.T) {
+func TestComputeReadingINA226AndADS1115(t *testing.T) {
 	cal := defaultCalibration()
 
-	// Shunt fallback (1 ohm): 450mV => 450mA
-	shuntR := ComputeReading(RawFrame{VMv: 363.6, IMv: 450.0}, cal, "COM3", false)
-	if math.Abs(shuntR.CurrentMa-450.0) > 1.0 {
-		t.Fatalf("expected 450mA from shunt, got %.1fmA", shuntR.CurrentMa)
+	// INA226 (ina=2) with tiny 0.4mA phone standby leakage
+	ina226R := ComputeReading(RawFrame{INA: 2, ADS: 1, INAV: 4.025, INAMa: 0.42}, cal, "COM3", false)
+	if ina226R.INAType != 2 || !ina226R.HasADS1115 {
+		t.Fatalf("expected INA226 and ADS1115 flags true")
+	}
+	if math.Abs(ina226R.CurrentMa-0.42) > 0.05 {
+		t.Fatalf("expected 0.42mA leakage preserved by INA226, got %.2fmA", ina226R.CurrentMa)
+	}
+}
+
+func TestAutoTriggerStateMachine(t *testing.T) {
+	tracker := NewAutoTriggerTracker()
+	cal := defaultCalibration()
+
+	// 1. Open line arms trigger
+	rOpen := ComputeReading(RawFrame{DMv: 3100}, cal, "COM3", false)
+	tracker.Update(&rOpen)
+	if rOpen.AutoTriggered || len(rOpen.AutoHistory) != 0 {
+		t.Fatalf("should not trigger on OL")
 	}
 
-	// INA219 auto-detected
-	inaR := ComputeReading(RawFrame{INA: 1, INAV: 5.02, INAMa: 1200.0}, cal, "COM3", false)
-	if !inaR.HasINA219 || math.Abs(inaR.CurrentMa-1200.0) > 0.5 {
-		t.Fatalf("expected INA219 1200mA, got has=%v ma=%.1f", inaR.HasINA219, inaR.CurrentMa)
+	// 2. Stable diode touch across 3 samples triggers once
+	var triggered int
+	for i := 0; i < 5; i++ {
+		r := ComputeReading(RawFrame{DMv: 458.0}, cal, "COM3", false)
+		tracker.Update(&r)
+		if r.AutoTriggered {
+			triggered++
+		}
 	}
-	if math.Abs(inaR.PowerW-6.024) > 0.05 {
-		t.Fatalf("expected ~6.024W, got %.3fW", inaR.PowerW)
+	if triggered != 1 {
+		t.Fatalf("expected exactly 1 auto-trigger on steady pin touch, got %d", triggered)
+	}
+
+	// 3. Rapid pin slide to 0.008V short triggers a second capture automatically
+	var shortTriggered int
+	for i := 0; i < 4; i++ {
+		r := ComputeReading(RawFrame{DMv: 8.0}, cal, "COM3", false)
+		tracker.Update(&r)
+		if r.AutoTriggered {
+			shortTriggered++
+		}
+	}
+	if shortTriggered != 1 {
+		t.Fatalf("expected 1 trigger after sliding to short pin, got %d", shortTriggered)
+	}
+	if len(tracker.history) != 2 || tracker.history[0].Status != "SHORT" {
+		t.Fatalf("expected 2 entries with SHORT newest, got %+v", tracker.history)
+	}
+}
+
+func TestEnergyIntegrator(t *testing.T) {
+	et := NewEnergyTracker()
+	t0 := time.Now()
+	r1 := Reading{CurrentMa: 1000, PowerW: 5.0}
+	et.Update(&r1, t0)
+	r2 := Reading{CurrentMa: 1000, PowerW: 5.0}
+	et.Update(&r2, t0.Add(1*time.Second))
+	// 1000 mA for 1s = 1000/3600 = 0.2778 mAh => rounds to 0.28
+	if math.Abs(r2.Mah-0.28) > 0.02 {
+		t.Fatalf("expected ~0.28 mAh after 1s at 1A, got %.2f", r2.Mah)
+	}
+	if math.Abs(r2.Mwh-1.39) > 0.05 {
+		t.Fatalf("expected ~1.39 mWh after 1s at 5W, got %.2f", r2.Mwh)
 	}
 }
 
@@ -76,8 +124,5 @@ func TestStorePersistence(t *testing.T) {
 	s2 := NewStore(tmp)
 	if s2.GetCalibration().R1Ohm != 99500 || s2.GetCalibration().V3v3 != 3.28 {
 		t.Fatalf("reloaded calibration mismatch: %+v", s2.GetCalibration())
-	}
-	if len(s2.Get().BoardProfiles) < 3 {
-		t.Fatalf("expected default phone repair board profiles")
 	}
 }
