@@ -1,0 +1,449 @@
+<!DOCTYPE html>
+<html lang="my">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MYM-PC ESP32-S3 Multimeter — Phone Repair Edition</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Connection Bar -->
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-icon">⚡</div>
+        <div>
+          <div class="brand-title">MYM-PC ESP32-S3 Multimeter</div>
+          <div class="brand-sub">Phone Repair Bench Edition · v1.0</div>
+        </div>
+      </div>
+
+      <div class="conn-controls">
+        <select id="portSelect" class="select-input" title="COM Port ရွေးပါ">
+          <option value="">-- COM Port ရွေးပါ --</option>
+        </select>
+        <button id="btnRefreshPorts" class="btn btn-ghost" title="COM Port ပြန်ရှာရန်">🔄</button>
+        <button id="btnConnect" class="btn btn-primary">Connect</button>
+        <button id="btnDemo" class="btn btn-amber" title="ESP32 မချိတ်သေးခင် Demo စမ်းကြည့်ရန်">🎮 Demo</button>
+        <div id="statusBadge" class="status-badge offline">
+          <span class="dot"></span>
+          <span id="statusText">Disconnected</span>
+        </div>
+      </div>
+    </header>
+
+    <!-- Main Navigation Tabs -->
+    <nav class="tabs">
+      <button class="tab active" data-tab="meter">⚡ Multimeter</button>
+      <button class="tab" data-tab="board">📱 Board Check (Pin စစ်)</button>
+      <button class="tab" data-tab="wiring">🔌 ESP32-S3 Wiring</button>
+      <button class="tab" data-tab="calibration">🎛️ Calibration</button>
+      <button class="tab" data-tab="firmware">💾 Firmware (.ino)</button>
+    </nav>
+
+    <!-- Error Toast / Banner -->
+    <div id="alertBanner" class="alert-banner hidden"></div>
+
+    <!-- TAB 1: MULTIMETER -->
+    <section id="tab-meter" class="tab-panel active">
+      <div class="mode-strip">
+        <button class="mode-btn active" data-mode="diode">
+          <span class="mode-key">1</span>
+          <span>Diode / Short</span>
+          <small>ဖုန်းဘုတ် GR စစ်</small>
+        </button>
+        <button class="mode-btn" data-mode="voltage">
+          <span class="mode-key">2</span>
+          <span>DC Voltage</span>
+          <small>Battery / VBUS / Rail</small>
+        </button>
+        <button class="mode-btn" data-mode="ohm">
+          <span class="mode-key">3</span>
+          <span>Ohm / Beep</span>
+          <small>Ω + Continuity</small>
+        </button>
+        <button class="mode-btn" data-mode="current">
+          <span class="mode-key">4</span>
+          <span>Current / Power</span>
+          <small>Boot Curve (mA / W)</small>
+        </button>
+        <button class="mode-btn" data-mode="all">
+          <span class="mode-key">5</span>
+          <span>All-in-One</span>
+          <small>၄ မျိုးလုံး တွဲကြည့်</small>
+        </button>
+      </div>
+
+      <!-- Single Giant Benchtop Display -->
+      <div id="singleDisplayWrap" class="meter-grid">
+        <div id="lcdCard" class="lcd-card state-idle">
+          <div class="lcd-top">
+            <div class="lcd-mode-label" id="lcdModeLabel">DIODE MODE (REVERSE BIAS · ဖုန်းဘုတ်စစ်)</div>
+            <div class="lcd-flags">
+              <span id="flagHold" class="flag hidden">HOLD</span>
+              <span id="flagRel" class="flag hidden">REL Δ</span>
+              <span id="flagBeep" class="flag flag-ok">🔊 BEEP ON</span>
+              <span id="flagINA" class="flag flag-info hidden">INA219</span>
+            </div>
+          </div>
+
+          <div class="lcd-main">
+            <div id="lcdValue" class="lcd-value">---</div>
+            <div id="lcdUnit" class="lcd-unit">V</div>
+          </div>
+
+          <div class="lcd-sub-row">
+            <div id="lcdSubValue" class="lcd-sub-val">Raw: -- mV</div>
+            <div id="lcdDiagBadge" class="diag-badge idle">ESP32-S3 ချိတ်ဆက်ပါ (သို့ Demo နှိပ်ပါ)</div>
+          </div>
+
+          <!-- Analog Bar Graph -->
+          <div class="bargraph-wrap">
+            <div class="bargraph-track">
+              <div id="bargraphFill" class="bargraph-fill" style="width: 0%"></div>
+            </div>
+            <div class="bargraph-ticks" id="bargraphTicks">
+              <span>0</span><span>25%</span><span>50%</span><span>75%</span><span>100%</span>
+            </div>
+          </div>
+
+          <!-- Battery Charge Gauge (shown in Voltage mode when in Li-Ion range) -->
+          <div id="batteryBox" class="battery-box hidden">
+            <div class="battery-icon">
+              <div id="batteryLevel" class="battery-level" style="width: 0%"></div>
+            </div>
+            <div id="batteryText" class="battery-text">Li-Ion Battery: --%</div>
+          </div>
+
+          <!-- Stats Row -->
+          <div class="stats-row">
+            <div class="stat-pill"><span>MIN</span><strong id="statMin">--</strong></div>
+            <div class="stat-pill"><span>MAX</span><strong id="statMax">--</strong></div>
+            <div class="stat-pill"><span>REL ZERO</span><strong id="statRel">0.000</strong></div>
+            <div class="stat-pill"><span>SECONDARY</span><strong id="statSecondary">--</strong></div>
+          </div>
+
+          <!-- Action Buttons -->
+          <div class="action-row">
+            <button id="btnHold" class="btn btn-dark">⏸ HOLD <kbd>Space</kbd></button>
+            <button id="btnRel" class="btn btn-dark">🎯 REL Zero <kbd>R</kbd></button>
+            <button id="btnResetStats" class="btn btn-dark">↺ Reset Min/Max</button>
+            <button id="btnToggleBeep" class="btn btn-dark">🔊 Beep <kbd>M</kbd></button>
+            <button id="btnQuickCapture" class="btn btn-green">📸 Capture Pin <kbd>C</kbd></button>
+          </div>
+        </div>
+
+        <!-- Live Waveform Graph Card -->
+        <div class="graph-card">
+          <div class="graph-header">
+            <div>
+              <div class="graph-title" id="graphTitle">Live Waveform Graph</div>
+              <div class="graph-sub" id="graphSub">20 Hz Real-Time Plot · ဖုန်း Boot Current / Voltage ခုန်တာ စောင့်ကြည့်ရန်</div>
+            </div>
+            <div class="graph-actions">
+              <button id="btnGraphPause" class="btn btn-sm btn-dark">⏸ Pause</button>
+              <button id="btnGraphClear" class="btn btn-sm btn-dark">🧹 Clear</button>
+              <button id="btnGraphSave" class="btn btn-sm btn-dark">📷 PNG</button>
+            </div>
+          </div>
+          <canvas id="waveCanvas" width="760" height="310"></canvas>
+          <div class="graph-legend">
+            <span id="legendRange">Range: Auto</span>
+            <span>Tip: ESP32-S3 ပေါ်က <b>BOOT</b> ခလုတ်နှိပ်ပြီးလည်း Pin Capture ယူနိုင်ပါသည်</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- All-in-One 4-Card Grid -->
+      <div id="allInOneWrap" class="all-grid hidden">
+        <div class="mini-meter" id="miniDiode">
+          <div class="mini-head">DIODE / SHORT (GPIO5)</div>
+          <div class="mini-val" id="allDiodeVal">---</div>
+          <div class="mini-tag" id="allDiodeTag">--</div>
+        </div>
+        <div class="mini-meter" id="miniVolt">
+          <div class="mini-head">DC VOLTAGE (GPIO4)</div>
+          <div class="mini-val" id="allVoltVal">---</div>
+          <div class="mini-tag" id="allVoltTag">--</div>
+        </div>
+        <div class="mini-meter" id="miniOhm">
+          <div class="mini-head">RESISTANCE / CONT (GPIO5)</div>
+          <div class="mini-val" id="allOhmVal">---</div>
+          <div class="mini-tag" id="allOhmTag">--</div>
+        </div>
+        <div class="mini-meter" id="miniCurr">
+          <div class="mini-head">CURRENT / POWER (GPIO6 / INA219)</div>
+          <div class="mini-val" id="allCurrVal">---</div>
+          <div class="mini-tag" id="allCurrTag">--</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 2: GOLDEN BOARD PIN CHECK -->
+    <section id="tab-board" class="tab-panel">
+      <div class="panel-card">
+        <div class="board-toolbar">
+          <div class="board-toolbar-left">
+            <label class="field-label">Phone Board Template:</label>
+            <select id="profileSelect" class="select-input"></select>
+            <button id="btnNewProfile" class="btn btn-dark btn-sm">+ ဖုန်းမော်ဒယ်သစ်</button>
+            <button id="btnAddPin" class="btn btn-dark btn-sm">+ Pin ထည့်ရန်</button>
+          </div>
+          <div class="board-toolbar-right">
+            <div class="live-pill">Live Diode: <strong id="boardLiveDiode">--</strong></div>
+            <button id="btnCaptureNext" class="btn btn-green btn-sm">📸 Capture Selected (<kbd>C</kbd>)</button>
+            <button id="btnClearMeasurements" class="btn btn-dark btn-sm">↺ Clear Results</button>
+            <button id="btnExportCSV" class="btn btn-primary btn-sm">⬇ Export CSV</button>
+          </div>
+        </div>
+
+        <p class="helper-note">
+          💡 <strong>အသုံးပြုနည်း:</strong> ဖုန်းဘုတ်ကို <b>ပါဝါဖြုတ် (Battery ဖြုတ်)</b> ထားပါ။ ကြိုးအနီ (+) ကို ဖုန်းဘုတ် GND မှာထောက်ပြီး ကြိုးအနက် (-) နဲ့ အောက်က Pin တစ်ခုချင်းစီ ထောက်ပါ။ တန်ဖိုးငြိမ်ရင် <code>C</code> နှိပ် (သို့ ESP32-S3 ပေါ်က <code>BOOT</code> ခလုတ်နှိပ်) ရင် အလိုအလျောက် မှတ်ပြီး နောက် Pin ကို ဆင်းသွားပါမယ်။
+        </p>
+
+        <div class="table-wrap">
+          <table class="pin-table">
+            <thead>
+              <tr>
+                <th>#</th>
+                <th>Pin / Line Name</th>
+                <th>Expected Good (V)</th>
+                <th>Measured</th>
+                <th>Result</th>
+                <th>Note (မှတ်ချက်)</th>
+                <th>Action</th>
+              </tr>
+            </thead>
+            <tbody id="pinTableBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 3: WIRING DIAGRAM -->
+    <section id="tab-wiring" class="tab-panel">
+      <div class="panel-card">
+        <h2>🔌 ESP32-S3 Phone Repair Multimeter ဆက်သွယ်ပုံ (Resistor ၃ လုံးတည်းနဲ့ လုပ်နိုင်!)</h2>
+        <div class="safety-box">
+          ⚠️ <strong>ဘေးကင်းရေး သတိပြုရန်:</strong>
+          <ul>
+            <li><strong>DC Low Voltage (0V – 30V)</strong> ဖုန်းဘက်ထရီ၊ USB အားသွင်းကြိုး၊ ဖုန်း Motherboard များအတွက်သာ သုံးပါ။ <strong>220V AC မီးလိုင်းကို လုံးဝ မတိုင်းပါနဲ့!</strong></li>
+            <li>Diode Mode / Ohm Mode တိုင်းတဲ့အခါ ဖုန်းဘုတ်ကို <strong>Battery နှင့် Charger လုံးဝဖြုတ်ထား</strong> ရပါမယ်။</li>
+            <li>PC USB ကြိုးချိတ်ထားချိန် <strong>အဲဒီ PC မှာပဲ USB ထိုးထားတဲ့ ဖုန်းကို</strong> Voltage တိုင်းရင် GND ချင်းတိုက်နိုင်လို့ ဖုန်းကို သီးခြား Charger / Battery နဲ့ပဲ တိုင်းပါ။</li>
+          </ul>
+        </div>
+
+        <!-- Clean SVG Wiring Diagram -->
+        <div class="svg-wrap">
+          <svg viewBox="0 0 980 430" class="wiring-svg" xmlns="http://www.w3.org/2000/svg">
+            <rect width="980" height="430" rx="14" fill="#0c1220"/>
+            <!-- ESP32-S3 Board -->
+            <rect x="35" y="45" width="215" height="340" rx="14" fill="#182238" stroke="#3b82f6" stroke-width="2.5"/>
+            <text x="142" y="78" text-anchor="middle" fill="#60a5fa" font-size="18" font-weight="700">ESP32-S3</text>
+            <text x="142" y="98" text-anchor="middle" fill="#94a3b8" font-size="12">DevKit (USB-C to PC)</text>
+            <rect x="108" y="348" width="68" height="28" rx="5" fill="#334155" stroke="#64748b"/>
+            <text x="142" y="367" text-anchor="middle" fill="#e2e8f0" font-size="11" font-weight="700">USB-C</text>
+
+            <!-- Pins on ESP32-S3 right side -->
+            <g font-size="13" font-weight="700" font-family="monospace">
+              <circle cx="250" cy="130" r="6" fill="#ef4444"/><text x="235" y="135" text-anchor="end" fill="#fca5a5">3.3V</text>
+              <circle cx="250" cy="175" r="6" fill="#f59e0b"/><text x="235" y="180" text-anchor="end" fill="#fde68a">GPIO4 (Volt)</text>
+              <circle cx="250" cy="230" r="6" fill="#10b981"/><text x="235" y="235" text-anchor="end" fill="#6ee7b7">GPIO5 (Diode/Ω)</text>
+              <circle cx="250" cy="285" r="6" fill="#a855f7"/><text x="235" y="290" text-anchor="end" fill="#d8b4fe">GPIO6 (Current)</text>
+              <circle cx="250" cy="330" r="6" fill="#94a3b8"/><text x="235" y="335" text-anchor="end" fill="#cbd5e1">GND</text>
+            </g>
+
+            <!-- CHANNEL 1: DC VOLTAGE (0-33V) -->
+            <rect x="290" y="20" width="665" height="118" rx="10" fill="#111a2c" stroke="#f59e0b" stroke-opacity="0.5"/>
+            <text x="308" y="43" fill="#fbbf24" font-size="14" font-weight="700">1. DC Voltage Channel (0V – 33V) — Battery / USB 5V-20V / Backlight</text>
+            <line x1="256" y1="175" x2="274" y2="175" stroke="#f59e0b" stroke-width="2.5"/>
+            <line x1="274" y1="175" x2="274" y2="85" stroke="#f59e0b" stroke-width="2.5"/>
+            <line x1="274" y1="85" x2="480" y2="85" stroke="#f59e0b" stroke-width="2.5"/>
+            <!-- R1 100k -->
+            <line x1="480" y1="85" x2="540" y2="85" stroke="#f59e0b" stroke-width="2.5"/>
+            <rect x="540" y="72" width="105" height="26" rx="5" fill="#1e293b" stroke="#f59e0b" stroke-width="2"/>
+            <text x="592" y="89" text-anchor="middle" fill="#fde68a" font-size="12" font-weight="700">R1 = 100 kΩ</text>
+            <line x1="645" y1="85" x2="770" y2="85" stroke="#ef4444" stroke-width="3"/>
+            <rect x="770" y="68" width="165" height="34" rx="8" fill="#7f1d1d" stroke="#ef4444" stroke-width="2"/>
+            <text x="852" y="90" text-anchor="middle" fill="#fecaca" font-size="13" font-weight="700">RED Probe (V+)</text>
+            <!-- R2 10k to GND -->
+            <circle cx="480" cy="85" r="4" fill="#f59e0b"/>
+            <line x1="480" y1="85" x2="480" y2="104" stroke="#94a3b8" stroke-width="2"/>
+            <rect x="428" y="104" width="104" height="24" rx="5" fill="#1e293b" stroke="#94a3b8" stroke-width="1.5"/>
+            <text x="480" y="120" text-anchor="middle" fill="#e2e8f0" font-size="11" font-weight="700">R2 = 10 kΩ → GND</text>
+            <text x="550" y="120" fill="#94a3b8" font-size="11">(+ optional 3.3V Zener &amp; 100nF cap to GND)</text>
+
+            <!-- CHANNEL 2: DIODE / CONTINUITY / OHM -->
+            <rect x="290" y="152" width="665" height="122" rx="10" fill="#111a2c" stroke="#10b981" stroke-opacity="0.5"/>
+            <text x="308" y="175" fill="#34d399" font-size="14" font-weight="700">2. Diode / Short / Ohm Channel (ဖုန်းဘုတ် GR စစ်ရန် — အသုံးအများဆုံး!)</text>
+            <!-- 3.3V -> R_ref 1k -> Probe -->
+            <line x1="256" y1="130" x2="282" y2="130" stroke="#ef4444" stroke-width="2.5"/>
+            <line x1="282" y1="130" x2="282" y2="205" stroke="#ef4444" stroke-width="2.5"/>
+            <line x1="282" y1="205" x2="350" y2="205" stroke="#ef4444" stroke-width="2.5"/>
+            <rect x="350" y="192" width="110" height="26" rx="5" fill="#1e293b" stroke="#ef4444" stroke-width="2"/>
+            <text x="405" y="209" text-anchor="middle" fill="#fca5a5" font-size="12" font-weight="700">R_ref = 1 kΩ</text>
+            <line x1="460" y1="205" x2="770" y2="205" stroke="#10b981" stroke-width="3"/>
+            <rect x="770" y="188" width="165" height="34" rx="8" fill="#064e3b" stroke="#10b981" stroke-width="2"/>
+            <text x="852" y="210" text-anchor="middle" fill="#a7f3d0" font-size="13" font-weight="700">DIODE / Ω Probe</text>
+            <!-- Tap to GPIO5 via 1k protection -->
+            <circle cx="525" cy="205" r="4" fill="#10b981"/>
+            <line x1="525" y1="205" x2="525" y2="245" stroke="#10b981" stroke-width="2"/>
+            <line x1="525" y1="245" x2="465" y2="245" stroke="#10b981" stroke-width="2"/>
+            <rect x="355" y="233" width="110" height="24" rx="5" fill="#1e293b" stroke="#10b981" stroke-width="1.5"/>
+            <text x="410" y="249" text-anchor="middle" fill="#6ee7b7" font-size="11" font-weight="700">R_prot = 1 kΩ</text>
+            <line x1="355" y1="245" x2="274" y2="245" stroke="#10b981" stroke-width="2"/>
+            <line x1="274" y1="245" x2="274" y2="230" stroke="#10b981" stroke-width="2"/>
+            <line x1="274" y1="230" x2="256" y2="230" stroke="#10b981" stroke-width="2"/>
+            <text x="545" y="250" fill="#94a3b8" font-size="11.5">ဖုန်းဘုတ်စစ်: DIODE Probe (+) → ဘုတ် GND | BLACK Probe (GND) → IC Pin</text>
+
+            <!-- CHANNEL 3: CURRENT SHUNT & COMMON BLACK PROBE -->
+            <rect x="290" y="288" width="665" height="122" rx="10" fill="#111a2c" stroke="#a855f7" stroke-opacity="0.5"/>
+            <text x="308" y="311" fill="#c084fc" font-size="14" font-weight="700">3. Optional Current Shunt (GPIO6) &amp; Common Black Probe (GND)</text>
+            <!-- Shunt -->
+            <line x1="256" y1="285" x2="282" y2="285" stroke="#a855f7" stroke-width="2.5"/>
+            <line x1="282" y1="285" x2="282" y2="335" stroke="#a855f7" stroke-width="2.5"/>
+            <line x1="282" y1="335" x2="430" y2="335" stroke="#a855f7" stroke-width="2.5"/>
+            <rect x="430" y="322" width="150" height="26" rx="5" fill="#1e293b" stroke="#a855f7" stroke-width="1.8"/>
+            <text x="505" y="339" text-anchor="middle" fill="#e9d5ff" font-size="11.5" font-weight="700">Shunt = 1 Ω (2W) → GND</text>
+            <text x="595" y="339" fill="#94a3b8" font-size="11.5">(သို့ INA219 → GPIO8 SDA, GPIO9 SCL)</text>
+            <!-- Common GND Black Probe -->
+            <line x1="256" y1="330" x2="270" y2="330" stroke="#94a3b8" stroke-width="3"/>
+            <line x1="270" y1="330" x2="270" y2="380" stroke="#94a3b8" stroke-width="3"/>
+            <line x1="270" y1="380" x2="770" y2="380" stroke="#94a3b8" stroke-width="3"/>
+            <rect x="770" y="362" width="165" height="34" rx="8" fill="#1e293b" stroke="#cbd5e1" stroke-width="2"/>
+            <text x="852" y="384" text-anchor="middle" fill="#f8fafc" font-size="13" font-weight="700">BLACK Probe (COM)</text>
+          </svg>
+        </div>
+
+        <div class="parts-grid">
+          <div class="part-card">
+            <h3>📦 လိုအပ်တဲ့ ပစ္စည်းစာရင်း (အနည်းဆုံး)</h3>
+            <ul>
+              <li><strong>ESP32-S3</strong> Board ၁ ခု + USB-C Data ကြိုး</li>
+              <li><strong>100kΩ</strong> Resistor ၁ လုံး (1% Metal Film ပိုကောင်း)</li>
+              <li><strong>10kΩ</strong> Resistor ၁ လုံး</li>
+              <li><strong>1kΩ</strong> Resistor ၂ လုံး (Diode/Ohm pull-up + protection)</li>
+              <li>Multimeter Probe ကြိုးအနီ + အနက် (သို့ Jumper wire ချွန်ချွန်)</li>
+            </ul>
+          </div>
+          <div class="part-card">
+            <h3>⭐ ထပ်တိုးလို့ရတဲ့ Optional ပစ္စည်းများ</h3>
+            <ul>
+              <li><strong>3.3V Zener Diode</strong> ၂ လုံး — GPIO4, GPIO5 မလောင်အောင် ကာကွယ်ဖို့</li>
+              <li><strong>1Ω (2W) Shunt Resistor</strong> — GPIO6 မှာတပ်ပြီး ဖုန်း Boot Current တိုင်းဖို့</li>
+              <li><strong>INA219 Module</strong> — GPIO8 (SDA), GPIO9 (SCL) မှာတပ်လိုက်ရုံနဲ့ Auto-Detect ဖြစ်ပြီး mA/W ပိုတိကျ</li>
+              <li><strong>Active Buzzer (3.3V)</strong> — GPIO7 မှာတပ်နိုင် (မတပ်လည်း PC Speaker က အသံမြည်ပေးပါတယ်)</li>
+            </ul>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 4: CALIBRATION -->
+    <section id="tab-calibration" class="tab-panel">
+      <div class="panel-card">
+        <h2>🎛️ Calibration &amp; Threshold Settings (တိကျအောင် ညှိရန်)</h2>
+        <p class="helper-note">ESP32 Firmware ပြန်တင်စရာမလိုဘဲ ဒီနေရာကနေ Resistor တန်ဖိုးနဲ့ Offset တွေကို တိုက်ရိုက်ညှိနိုင်ပါတယ်။ Save နှိပ်တာနဲ့ အလိုအလျောက် မှတ်ထားပေးပါမယ်။</p>
+
+        <!-- Quick Auto-Calibrate Voltage Helper -->
+        <div class="auto-cal-box">
+          <div>
+            <strong>⚡ 1-Click Voltage Auto-Calibrate:</strong>
+            <div class="small-muted">တိကျတဲ့ DC Voltage တစ်ခု (ဥပမာ 5.00V USB သို့ 4.00V Battery) ကို GPIO4 မှာ ထောက်ထားပြီး တကယ့် Volt တန်ဖိုးထည့်၍ Auto-Match နှိပ်ပါ။</div>
+          </div>
+          <div class="auto-cal-controls">
+            <span>Live Raw GPIO4: <strong id="calLiveRawV">-- mV</strong></span>
+            <input type="number" id="calKnownVolt" step="0.01" placeholder="ဥပမာ 5.00" class="text-input sm" />
+            <button id="btnAutoCalVolt" class="btn btn-amber btn-sm">Auto-Match R1</button>
+          </div>
+        </div>
+
+        <form id="calForm" class="cal-grid">
+          <div class="field">
+            <label>R1 Top Resistor (Ω) [Default 100000]</label>
+            <input type="number" id="calR1" step="10" class="text-input" />
+          </div>
+          <div class="field">
+            <label>R2 Bottom Resistor (Ω) [Default 10000]</label>
+            <input type="number" id="calR2" step="10" class="text-input" />
+          </div>
+          <div class="field">
+            <label>R_ref Diode/Ohm Pull-up (Ω) [Default 1000]</label>
+            <input type="number" id="calRRef" step="10" class="text-input" />
+          </div>
+          <div class="field">
+            <label>ESP32-S3 Actual 3.3V Rail (V)</label>
+            <input type="number" id="calV3v3" step="0.01" class="text-input" />
+          </div>
+          <div class="field">
+            <label>Shunt Resistor for GPIO6 Current (Ω)</label>
+            <input type="number" id="calShunt" step="0.01" class="text-input" />
+          </div>
+          <div class="field">
+            <label>Voltage Offset (V)</label>
+            <input type="number" id="calVoltOffset" step="0.01" class="text-input" />
+          </div>
+          <div class="field">
+            <label>Diode Probe Lead Offset (mV)</label>
+            <input type="number" id="calDiodeOffset" step="1" class="text-input" />
+          </div>
+          <div class="field">
+            <label>Continuity Beep Threshold (Ω)</label>
+            <input type="number" id="calContOhm" step="1" class="text-input" />
+          </div>
+          <div class="field">
+            <label>Diode SHORT Threshold (mV)</label>
+            <input type="number" id="calShortMv" step="1" class="text-input" />
+          </div>
+          <div class="field">
+            <label>Diode LOW / LEAKY Threshold (mV)</label>
+            <input type="number" id="calLowMv" step="5" class="text-input" />
+          </div>
+          <div class="field">
+            <label>Diode Open Line (OL) Threshold (mV)</label>
+            <input type="number" id="calOpenMv" step="10" class="text-input" />
+          </div>
+          <div class="field checkbox-field">
+            <label><input type="checkbox" id="calAudioBeep" /> PC Speaker Continuity Beep ဖွင့်ထားမည်</label>
+            <label><input type="checkbox" id="calHwBuzzer" /> ESP32 GPIO7 Hardware Buzzer ဖွင့်ထားမည်</label>
+          </div>
+        </form>
+
+        <div class="cal-actions">
+          <button id="btnSaveCal" class="btn btn-primary">💾 Save Calibration</button>
+          <button id="btnResetCal" class="btn btn-dark">↺ Reset Default Values</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 5: FIRMWARE -->
+    <section id="tab-firmware" class="tab-panel">
+      <div class="panel-card">
+        <div class="fw-header">
+          <div>
+            <h2>💾 ESP32-S3 Firmware (`esp32s3_multimeter.ino`)</h2>
+            <p class="helper-note">Library အပို လုံးဝ Install လုပ်စရာမလိုပါ! Arduino IDE ထဲက <code>esp32</code> Board Core တစ်ခုတည်းနဲ့ တန်း Upload လုပ်လို့ရပါတယ်။</p>
+          </div>
+          <div class="fw-btns">
+            <button id="btnCopyFw" class="btn btn-dark">📋 Copy Code</button>
+            <a href="/api/firmware.ino?download=1" class="btn btn-primary" download="esp32s3_multimeter.ino">⬇ Download .ino</a>
+          </div>
+        </div>
+
+        <div class="fw-steps">
+          <strong>Arduino IDE Settings (အရေးကြီး!):</strong>
+          <ol>
+            <li>Board: <code>ESP32S3 Dev Module</code> ကို ရွေးပါ။</li>
+            <li>Tools → <strong>USB CDC On Boot: <code>Enabled</code></strong> လို့ မဖြစ်မနေ ပြောင်းပါ (USB-C Port ကနေ COM Port ပေါ်ပြီး Data ထွက်ဖို့ အရေးကြီးဆုံးပါ!)။</li>
+            <li>Upload ပြီးရင် Arduino Serial Monitor ကို ပိတ်ထားပြီး ဒီ MYM-PC App မှာ COM Port ရွေး၍ <strong>Connect</strong> နှိပ်လိုက်ပါ။</li>
+          </ol>
+        </div>
+
+        <pre id="firmwareCode" class="code-box">Loading firmware source...</pre>
+      </div>
+    </section>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,5 @@
+dist/
+build/
+*.exe
+mym-pc-esp32-multimeter-linux
+multimeter_config.json
